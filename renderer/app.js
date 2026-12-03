@@ -371,10 +371,14 @@ async function viewTables() {
       ${S.editFloor ? '<button class="btn sm" data-act="reset-floor">↺ Plano por defecto</button>' : ''}
       <button class="btn sm ${S.editFloor ? 'gold' : ''}" data-act="edit-floor">${S.editFloor ? '✔ Terminar de editar' : '✏ Editar plano'}</button></div></div>
     <div class="floor ${S.editFloor ? 'editing' : ''}" id="floor">
-      <svg class="lshape" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        <polygon points="0.4,0.5 99.6,0.5 99.6,99.5 62,99.5 62,52 0.4,52"/>
-        <line class="facade" x1="0.4" y1="0.5" x2="99.6" y2="0.5"/><line class="facade" x1="99.6" y1="0.5" x2="99.6" y2="99.5"/></svg>
-      <span class="facade-label">FACHADA</span>
+      <div class="street"><span class="street-label">CALLE</span></div>
+      <span class="deco tree" style="left:9%;top:57%">🌳</span><span class="deco tree" style="left:30%;top:60%">🌳</span>
+      <span class="deco tree" style="left:50%;top:57%">🌳</span><span class="deco tree" style="left:57%;top:78%">🌳</span>
+      <span class="deco car" style="left:21%;top:84%">🚗</span><span class="deco car" style="left:42%;top:90%;transform:scaleX(-1)">🚙</span>
+      <div class="paving"></div>
+      <svg class="lshape" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon points="0.4,0.5 99.6,0.5 99.6,99.5 62,99.5 62,52 0.4,52"/></svg>
+      <div class="awning"></div><div class="wallr"></div>
+      <span class="facade-label">🍗 COMIDACASERA</span>
       ${S.editFloor ? '<div class="edit-hint">Arrastra cada mesa hasta su sitio real. Se guarda solo.</div>' : ''}
       ${tables.map((t) => `<button class="tbl ${t.kind} ${t.items ? 'busy' : ''}" style="left:${t.x}%;top:${t.y}%" data-table="${t.id}" aria-label="${esc(t.name)}">
         <span class="top"></span><span class="lab"><b>${esc(t.name)}</b><em>${t.items ? eur(t.total_cents) : 'Libre'}</em></span></button>`).join('')}
