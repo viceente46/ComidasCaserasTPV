@@ -13,7 +13,7 @@ const parseEur = (s) => {
 const todayStr = () => new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD en hora local
 const dEs = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '');
 const hhmm = (s) => (s ? s.slice(11, 16) : '');
-const api = window.api;
+const tpvApi = window.api; // no se puede llamar "api": choca con window.api de preload y rompe todo el script
 
 const S = {
   view: 'tpv', settings: {}, cats: [], prods: [], activeCat: null,
@@ -95,7 +95,7 @@ function bindKeypad(root, inputs, onChange) {
 // ───────────────────────── Datos comunes ─────────────────────────
 async function loadCatalog() {
   [S.cats, S.prods, S.settings] = await Promise.all([
-    api.store('listCategories'), api.store('listProducts'), api.store('getSettings'),
+    tpvApi.store('listCategories'), tpvApi.store('listProducts'), tpvApi.store('getSettings'),
   ]);
   if (!S.cats.some((c) => c.id === S.activeCat)) S.activeCat = S.cats[0] ? S.cats[0].id : null;
 }
@@ -169,7 +169,7 @@ async function pickCustomer() {
     <div class="pick" id="clist"></div>
     <div class="actions"><button class="btn" data-x="cancel">Cancelar</button></div>`);
   const paint = async () => {
-    const list = await safe(() => api.store('listCustomers', $('#cq', m).value));
+    const list = await safe(() => tpvApi.store('listCustomers', $('#cq', m).value));
     $('#clist', m).innerHTML = (list && list.length) ? list.map((c) =>
       `<button data-c="${c.id}"><b>${esc(c.name)}</b> <span class="muted">${esc(c.nif)}${c.nif ? '' : ' · ⚠ sin NIF'}</span></button>`).join('')
       : '<div class="empty">Sin resultados</div>';
@@ -179,7 +179,7 @@ async function pickCustomer() {
     m.addEventListener('click', async (e) => {
       const c = e.target.closest('[data-c]'); const x = e.target.closest('[data-x]');
       if (c) {
-        const cust = await safe(() => api.store('getCustomer', Number(c.dataset.c)));
+        const cust = await safe(() => tpvApi.store('getCustomer', Number(c.dataset.c)));
         if (cust && !cust.nif) { toast('Este cliente no tiene NIF/CIF: edítalo en “Clientes” para poder facturarle', 'err'); return; }
         closeModal(); resolve(cust || null);
       } else if (x && x.dataset.x === 'new') {
@@ -208,7 +208,7 @@ function customerForm(c = {}) {
       const x = e.target.closest('[data-x]'); if (!x) return;
       if (x.dataset.x === 'no') { closeModal(); resolve(null); return; }
       const v = (id) => $(`#c_${id}`, m).value;
-      const saved = await safe(() => api.store('saveCustomer', {
+      const saved = await safe(() => tpvApi.store('saveCustomer', {
         id: c.id, name: v('name'), nif: v('nif'), phone: v('phone'), address: v('address'),
         zip: v('zip'), city: v('city'), email: v('email'), notes: v('notes'),
       }));
@@ -227,7 +227,7 @@ async function finishSale(method, cashGiven) {
 async function finishSaleInner(method, cashGiven) {
   const items = cartLines().map((l) => ({ product_id: l.p.id, qty: l.qty }));
   const invoice = !!S.customer;
-  const sale = await safe(() => api.store('createSale', {
+  const sale = await safe(() => tpvApi.store('createSale', {
     items, payment_method: method, cash_given_cents: cashGiven, customer_id: S.customer ? S.customer.id : null, invoice,
   }));
   if (!sale) return;
@@ -236,10 +236,10 @@ async function finishSaleInner(method, cashGiven) {
   let msg = `Cobrado ${eur(sale.total_cents)}`;
   if (sale.change_cents) msg += ` · Cambio ${eur(sale.change_cents)}`;
   if (S.settings.auto_print_ticket === '1') {
-    try { await api.printTicket(sale.id); } catch (e) { toast(`${msg} — ${e.message}`, 'err'); }
+    try { await tpvApi.printTicket(sale.id); } catch (e) { toast(`${msg} — ${e.message}`, 'err'); }
   }
   if (invoice) {
-    try { await api.invoicePdf(sale.id); msg += ` · Factura ${sale.invoice_number}`; } catch (e) { toast(e.message, 'err'); return; }
+    try { await tpvApi.invoicePdf(sale.id); msg += ` · Factura ${sale.invoice_number}`; } catch (e) { toast(e.message, 'err'); return; }
   }
   toast(msg, 'ok');
   if (sale.change_cents) showChange(sale);
@@ -295,7 +295,7 @@ async function viewSales() {
 }
 
 async function salesTickets() {
-  const sales = await api.store('listSales', { date: S.salesDate });
+  const sales = await tpvApi.store('listSales', { date: S.salesDate });
   const ok = sales.filter((s) => s.status === 'ok');
   const total = ok.reduce((a, s) => a + s.total_cents, 0);
   $('#sbody').innerHTML = `
@@ -317,8 +317,8 @@ async function salesTickets() {
 }
 
 async function salesInvoices() {
-  const list = await api.store('listInvoices', {});
-  const chain = await api.store('verifyInvoiceChain');
+  const list = await tpvApi.store('listInvoices', {});
+  const chain = await tpvApi.store('verifyInvoiceChain');
   $('#sbody').innerHTML = `<div class="card row"><span class="grow">${chain.ok
     ? `<span class="tag ok">✔ Numeración y huellas íntegras</span> <span class="muted">${chain.count} facturas</span>`
     : `<span class="tag err">⚠ Cadena alterada en ${esc(chain.broken_at)}</span>`}</span></div>
@@ -332,7 +332,7 @@ async function salesInvoices() {
 
 // ───────────────────────── CAJA ─────────────────────────
 async function viewCash() {
-  const [p, closures] = await Promise.all([api.store('previewClosure'), api.store('listClosures')]);
+  const [p, closures] = await Promise.all([tpvApi.store('previewClosure'), tpvApi.store('listClosures')]);
   const float0 = Number(S.settings.default_float_cents || 0);
   $('#view').innerHTML = `<h1>Caja</h1>
   <div class="stats">
@@ -382,10 +382,10 @@ async function closeCash() {
   const f = parseEur($('#float').value); const c = parseEur($('#counted').value);
   if (f == null || c == null) { toast('Rellena el fondo de caja y el efectivo contado', 'err'); return; }
   if (!(await confirmBox('Cerrar caja', 'Se cerrarán todos los tickets pendientes. Esta acción no se puede deshacer.', 'Cerrar caja'))) return;
-  const closure = await safe(() => api.store('doClosure', { opening_float_cents: f, counted_cash_cents: c, notes: $('#cnotes').value }));
+  const closure = await safe(() => tpvApi.store('doClosure', { opening_float_cents: f, counted_cash_cents: c, notes: $('#cnotes').value }));
   if (!closure) return;
   toast(`Caja nº ${closure.number} cerrada`, 'ok');
-  try { await api.printClosure(closure.id); } catch (e) { toast(`Cierre guardado, pero no se pudo imprimir: ${e.message}`, 'err'); }
+  try { await tpvApi.printClosure(closure.id); } catch (e) { toast(`Cierre guardado, pero no se pudo imprimir: ${e.message}`, 'err'); }
   viewCash();
 }
 
@@ -393,7 +393,7 @@ async function closeCash() {
 async function viewCustomers() {
   $('#view').innerHTML = `<h1>Clientes</h1><div class="row card"><input id="q" class="grow" placeholder="Buscar por nombre, NIF o teléfono…"><button class="btn gold" data-act="new-customer">+ Nuevo cliente</button></div><div class="card" id="cbody"></div>`;
   const paint = async () => {
-    const list = await safe(() => api.store('listCustomers', $('#q').value)) || [];
+    const list = await safe(() => tpvApi.store('listCustomers', $('#q').value)) || [];
     $('#cbody').innerHTML = `<table class="t"><thead><tr><th>Nombre</th><th>NIF/CIF</th><th>Teléfono</th><th>Población</th><th></th></tr></thead><tbody>
       ${list.map((c) => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.nif) || '<span class="tag err">falta</span>'}</td><td>${esc(c.phone)}</td><td>${esc(c.city)}</td>
         <td class="right"><button class="btn sm" data-act="edit-customer" data-id="${c.id}">Editar</button> <button class="btn sm danger" data-act="del-customer" data-id="${c.id}">Borrar</button></td></tr>`).join('')
@@ -405,7 +405,7 @@ async function viewCustomers() {
 
 // ───────────────────────── PRODUCTOS ─────────────────────────
 async function viewProducts() {
-  const [cats, prods] = [await api.store('listCategories'), await api.store('listProducts')];
+  const [cats, prods] = [await tpvApi.store('listCategories'), await tpvApi.store('listProducts')];
   $('#view').innerHTML = `<h1>Productos</h1>
     <div class="row card"><span class="grow muted">Los precios incluyen IVA. Los productos retirados no aparecen en el TPV pero se conservan en las ventas antiguas.</span>
       <button class="btn" data-act="new-cat">+ Categoría</button><button class="btn gold" data-act="new-prod">+ Producto</button></div>
@@ -431,7 +431,7 @@ function productForm(p = {}) {
       if (x.dataset.x === 'no') { closeModal(); resolve(null); return; }
       const price = parseEur($('#p_price', m).value);
       if (price == null) { toast('Precio no válido', 'err'); return; }
-      const saved = await safe(() => api.store('saveProduct', {
+      const saved = await safe(() => tpvApi.store('saveProduct', {
         id: p.id, sort: p.sort, name: $('#p_name', m).value, category_id: Number($('#p_cat', m).value),
         price_cents: price, vat_rate: Number($('#p_vat', m).value),
       }));
@@ -449,7 +449,7 @@ function categoryForm(c = {}) {
     m.addEventListener('click', async (e) => {
       const x = e.target.closest('[data-x]'); if (!x) return;
       if (x.dataset.x === 'no') { closeModal(); resolve(null); return; }
-      const saved = await safe(() => api.store('saveCategory', { id: c.id, sort: c.sort, active: 1, name: $('#k_name', m).value, icon: $('#k_icon', m).value }));
+      const saved = await safe(() => tpvApi.store('saveCategory', { id: c.id, sort: c.sort, active: 1, name: $('#k_name', m).value, icon: $('#k_icon', m).value }));
       if (saved) { closeModal(); resolve(saved); }
     });
   });
@@ -458,7 +458,7 @@ function categoryForm(c = {}) {
 // ───────────────────────── AJUSTES ─────────────────────────
 async function viewSettings() {
   const st = S.settings;
-  const [printers, info] = await Promise.all([safe(() => api.printers()).then((r) => r || []), safe(() => api.appInfo())]);
+  const [printers, info] = await Promise.all([safe(() => tpvApi.printers()).then((r) => r || []), safe(() => tpvApi.appInfo())]);
   const opt = (sel) => `<option value="">Impresora predeterminada de Windows</option>${printers.map((p) => `<option ${p.name === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}`;
   const field = (k, label, extra = '') => `<label class="f ${extra}">${label}<input data-s="${k}" value="${esc(st[k])}"></label>`;
   $('#view').innerHTML = `<h1>Ajustes</h1>
@@ -484,26 +484,26 @@ async function saveSettings() {
   document.querySelectorAll('[data-s]').forEach((el) => { vals[el.dataset.s] = el.value; });
   const fl = parseEur($('#s_float').value);
   vals.default_float_cents = String(fl ?? 0);
-  S.settings = await safe(() => api.store('saveSettings', vals)) || S.settings;
+  S.settings = await safe(() => tpvApi.store('saveSettings', vals)) || S.settings;
   toast('Ajustes guardados', 'ok');
 }
 
 // ───────────────────────── Acciones (delegación de eventos) ─────────────────────────
 const A = {
-  'fullscreen': () => safe(() => api.toggleFullscreen()),
-  'quit': async () => { if (await confirmBox('Salir', '¿Cerrar el programa? Se hará una copia de seguridad automática.', 'Salir')) api.quit(); },
+  'fullscreen': () => safe(() => tpvApi.toggleFullscreen()),
+  'quit': async () => { if (await confirmBox('Salir', '¿Cerrar el programa? Se hará una copia de seguridad automática.', 'Salir')) tpvApi.quit(); },
   'clear': () => resetSale(),
   'pick-customer': async () => { const c = await pickCustomer(); if (c) { S.customer = c; paintCart(); } },
   'unset-customer': () => { S.customer = null; paintCart(); },
   'pay-cash': () => payCash(),
   'pay-card': () => payCard(),
 
-  'reprint': (el) => safe(async () => { await api.printTicket(Number(el.dataset.id)); toast('Ticket enviado a la impresora', 'ok'); }),
-  'pdf': (el) => safe(() => api.invoicePdf(Number(el.dataset.id))),
+  'reprint': (el) => safe(async () => { await tpvApi.printTicket(Number(el.dataset.id)); toast('Ticket enviado a la impresora', 'ok'); }),
+  'pdf': (el) => safe(() => tpvApi.invoicePdf(Number(el.dataset.id))),
   'invoice': async (el) => {
     const c = await pickCustomer(); if (!c) return;
-    const sale = await safe(() => api.store('invoiceSale', Number(el.dataset.id), c.id));
-    if (sale) { toast(`Factura ${sale.invoice_number} emitida`, 'ok'); await safe(() => api.invoicePdf(sale.id)); viewSales(); }
+    const sale = await safe(() => tpvApi.store('invoiceSale', Number(el.dataset.id), c.id));
+    if (sale) { toast(`Factura ${sale.invoice_number} emitida`, 'ok'); await safe(() => tpvApi.invoicePdf(sale.id)); viewSales(); }
   },
   'void': async (el) => {
     const m = openModal(`<h2>Anular ticket</h2><label class="f">Motivo *<input id="why" placeholder="Ej.: error al cobrar"></label>
@@ -511,19 +511,19 @@ const A = {
     m.addEventListener('click', async (e) => {
       const x = e.target.closest('[data-x]'); if (!x) return;
       if (x.dataset.x === 'no') { closeModal(); return; }
-      const r = await safe(() => api.store('voidSale', Number(el.dataset.id), $('#why', m).value));
+      const r = await safe(() => tpvApi.store('voidSale', Number(el.dataset.id), $('#why', m).value));
       if (r) { closeModal(); toast('Ticket anulado', 'ok'); viewSales(); }
     });
   },
 
   'close-cash': () => closeCash(),
-  'print-closure': (el) => safe(async () => { await api.printClosure(Number(el.dataset.id)); toast('Enviado a la impresora', 'ok'); }),
+  'print-closure': (el) => safe(async () => { await tpvApi.printClosure(Number(el.dataset.id)); toast('Enviado a la impresora', 'ok'); }),
 
   'new-customer': async () => { if (await customerForm()) S.repaint(); },
-  'edit-customer': async (el) => { const c = await safe(() => api.store('getCustomer', Number(el.dataset.id))); if (c && await customerForm(c)) S.repaint(); },
+  'edit-customer': async (el) => { const c = await safe(() => tpvApi.store('getCustomer', Number(el.dataset.id))); if (c && await customerForm(c)) S.repaint(); },
   'del-customer': async (el) => {
     if (await confirmBox('Borrar cliente', 'Las facturas ya emitidas conservan sus datos. ¿Borrar este cliente?', 'Borrar')) {
-      await safe(() => api.store('deleteCustomer', Number(el.dataset.id))); S.repaint();
+      await safe(() => tpvApi.store('deleteCustomer', Number(el.dataset.id))); S.repaint();
     }
   },
 
@@ -531,23 +531,23 @@ const A = {
   'edit-cat': async (el) => { const c = S.cats.find((x) => x.id === Number(el.dataset.id)); if (c && await categoryForm(c)) go('products'); },
   'del-cat': async (el) => {
     if (await confirmBox('Borrar categoría', 'Sólo se puede borrar si no tiene productos activos.', 'Borrar')) {
-      if (await safe(() => api.store('deleteCategory', Number(el.dataset.id)))) go('products');
+      if (await safe(() => tpvApi.store('deleteCategory', Number(el.dataset.id)))) go('products');
     }
   },
   'new-prod': async () => { if (await productForm()) go('products'); },
   'edit-prod': async (el) => { const p = S.prods.find((x) => x.id === Number(el.dataset.id)); if (p && await productForm(p)) go('products'); },
   'del-prod': async (el) => {
     if (await confirmBox('Retirar producto', 'Dejará de aparecer en el TPV. Las ventas antiguas no cambian.', 'Retirar')) {
-      await safe(() => api.store('deleteProduct', Number(el.dataset.id))); go('products');
+      await safe(() => tpvApi.store('deleteProduct', Number(el.dataset.id))); go('products');
     }
   },
 
   'save-settings': () => saveSettings(),
-  'backup': () => safe(async () => { await api.backupNow(); toast('Copia de seguridad creada', 'ok'); }),
-  'open-backups': () => safe(() => api.openBackupFolder()),
+  'backup': () => safe(async () => { await tpvApi.backupNow(); toast('Copia de seguridad creada', 'ok'); }),
+  'open-backups': () => safe(() => tpvApi.openBackupFolder()),
   'test-print': () => safe(async () => {
     await saveSettings();
-    await api.printTest(); // ticket de muestra: no se guarda como venta
+    await tpvApi.printTest(); // ticket de muestra: no se guarda como venta
     toast('Prueba enviada a la impresora', 'ok');
   }),
 };
