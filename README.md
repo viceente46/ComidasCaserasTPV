@@ -17,6 +17,8 @@ Funciona **sin internet**, sin cuotas y con los datos guardados en el propio ord
 | **Productos** | Alta, edición y retirada de productos y categorías; precio con IVA incluido y tipo de IVA por producto |
 | **Ajustes** | Datos de la empresa, impresora y ancho de rollo (80/58 mm), pie del ticket, copias de seguridad |
 
+**Pensado para pantalla táctil:** botones grandes (mínimo 48 px), teclado numérico en pantalla para importes, zoom con dos dedos bloqueado y modo pantalla completa (botones *Pantalla completa* y *Salir* en la barra lateral; F11 también alterna).
+
 Detalles pensados para el día a día: precios siempre leídos de la base de datos, cobro protegido contra doble toque,
 numeración de facturas correlativa (`F-2026-0001`), datos del cliente congelados en cada factura y **encadenado de huellas SHA-256**
 entre facturas para detectar manipulaciones.

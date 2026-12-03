@@ -116,6 +116,7 @@ const DEFAULT_SETTINGS = {
   ticket_width_mm: '80',
   auto_print_ticket: '1',
   default_float_cents: '0',
+  fullscreen_start: '1',
 };
 
 /** Productos de ejemplo (editables desde la pantalla "Productos"). */

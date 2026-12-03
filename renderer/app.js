@@ -58,6 +58,40 @@ function confirmBox(title, text, okLabel = 'Aceptar') {
   });
 }
 
+// ───────────────────────── Teclado numérico en pantalla ─────────────────────────
+const keypadHtml = (wide = false) =>
+  `<div class="keypad ${wide ? 'wide' : ''}">${['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', '⌫']
+    .map((k) => `<button type="button" data-k="${k}">${k}</button>`).join('')}</div>`;
+
+/**
+ * Conecta un teclado numérico a uno o varios campos de importe.
+ * El primer toque tras enfocar un campo sustituye su valor; máximo 2 decimales.
+ */
+function bindKeypad(root, inputs, onChange) {
+  let current = inputs[0];
+  let fresh = true;
+  inputs.forEach((inp) => {
+    inp.setAttribute('inputmode', 'none'); // evita que salga el teclado de Windows encima
+    inp.addEventListener('focus', () => { current = inp; fresh = true; });
+    inp.addEventListener('input', () => { fresh = false; });
+  });
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-k]'); if (!b) return;
+    const k = b.dataset.k;
+    let v = fresh ? '' : current.value;
+    if (k === '⌫') v = v.slice(0, -1);
+    else if (k === ',') { if (v.includes(',')) return; v = `${v || '0'},`; }
+    else {
+      const dec = v.split(',')[1];
+      if (dec !== undefined && dec.length >= 2) return;
+      v = (v === '0' ? '' : v) + k;
+    }
+    current.value = v; fresh = false;
+    current.dispatchEvent(new Event('input'));
+    if (onChange) onChange();
+  });
+}
+
 // ───────────────────────── Datos comunes ─────────────────────────
 async function loadCatalog() {
   [S.cats, S.prods, S.settings] = await Promise.all([
@@ -226,11 +260,12 @@ function payCash() {
     <div class="bigline"><span>Total</span><b>${eur(total)}</b></div>
     <label class="f">Entregado<input id="given" inputmode="decimal" value="${inputEur(total)}"></label>
     <div class="quick"><button class="btn" data-g="${total}">Justo</button>${quick.map((n) => `<button class="btn" data-g="${n * 100}">${n} €</button>`).join('')}</div>
+    ${keypadHtml()}
     <div class="bigline"><span>Cambio</span><b id="chg">0,00 €</b></div>
-    <div class="actions"><button class="btn" data-x="no">Cancelar</button><button class="btn gold" data-x="ok">Cobrar</button></div>`);
+    <div class="actions"><button class="btn" data-x="no">Cancelar</button><button class="btn gold" data-x="ok">Cobrar</button></div>`, { wide: false });
   const inp = $('#given', m); inp.select();
   const upd = () => { const g = parseEur(inp.value); $('#chg', m).textContent = g != null && g >= total ? eur(g - total) : '—'; };
-  inp.oninput = upd; upd();
+  inp.oninput = upd; upd(); bindKeypad(m, [inp], upd);
   const confirm = () => {
     const g = parseEur(inp.value);
     if (g == null || g < total) { toast('El efectivo entregado no cubre el total', 'err'); return; }
@@ -313,6 +348,7 @@ async function viewCash() {
         <label class="f">Efectivo contado (€)<input id="counted" inputmode="decimal" placeholder="0,00"></label>
         <label class="f full">Notas<input id="cnotes" placeholder="Opcional"></label>
       </div>
+      ${keypadHtml(true)}
       <div class="bigline"><span>Efectivo esperado</span><b id="exp">${eur(float0 + p.cash_cents)}</b></div>
       <div class="bigline"><span>Diferencia</span><b id="dif">—</b></div>
       <div class="actions"><button class="btn gold" data-act="close-cash" ${p.sales_count || p.voided_count ? '' : 'disabled'}>🔒 Cerrar caja y listar</button></div>
@@ -338,6 +374,8 @@ async function viewCash() {
     d.textContent = `${diff > 0 ? '+' : ''}${eur(diff)}`; d.className = diff === 0 ? 'diff ok' : 'diff bad';
   };
   $('#float').oninput = upd; $('#counted').oninput = upd;
+  bindKeypad($('#view'), [$('#counted'), $('#float')], upd);
+  $('#counted').focus();
 }
 
 async function closeCash() {
@@ -432,6 +470,7 @@ async function viewSettings() {
     <label class="f">Impresora de tickets (térmica)<select data-s="ticket_printer">${opt(st.ticket_printer)}</select></label>
     <label class="f">Ancho del rollo<select data-s="ticket_width_mm"><option value="80" ${st.ticket_width_mm !== '58' ? 'selected' : ''}>80 mm</option><option value="58" ${st.ticket_width_mm === '58' ? 'selected' : ''}>58 mm</option></select></label>
     <label class="f">Imprimir ticket al cobrar<select data-s="auto_print_ticket"><option value="1" ${st.auto_print_ticket === '1' ? 'selected' : ''}>Sí, automáticamente</option><option value="0" ${st.auto_print_ticket !== '1' ? 'selected' : ''}>No (sólo si lo pido)</option></select></label>
+    <label class="f">Al abrir el programa<select data-s="fullscreen_start"><option value="1" ${st.fullscreen_start !== '0' ? 'selected' : ''}>Pantalla completa</option><option value="0" ${st.fullscreen_start === '0' ? 'selected' : ''}>Ventana normal</option></select></label>
     <label class="f">Fondo de caja habitual (€)<input id="s_float" inputmode="decimal" value="${inputEur(Number(st.default_float_cents || 0))}"></label>
   </div><div class="row"><button class="btn" data-act="test-print">🖨 Probar impresión</button><span class="muted">Las facturas se guardan como PDF en Documentos\\Comidacasera\\Facturas</span></div></div>
   <div class="card"><h2>Copias de seguridad</h2>
@@ -451,6 +490,8 @@ async function saveSettings() {
 
 // ───────────────────────── Acciones (delegación de eventos) ─────────────────────────
 const A = {
+  'fullscreen': () => safe(() => api.toggleFullscreen()),
+  'quit': async () => { if (await confirmBox('Salir', '¿Cerrar el programa? Se hará una copia de seguridad automática.', 'Salir')) api.quit(); },
   'clear': () => resetSale(),
   'pick-customer': async () => { const c = await pickCustomer(); if (c) { S.customer = c; paintCart(); } },
   'unset-customer': () => { S.customer = null; paintCart(); },

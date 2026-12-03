@@ -133,6 +133,8 @@ function registerIpc() {
     return file;
   }));
 
+  ipcMain.handle('win:fullscreen', wrap(() => { win.setFullScreen(!win.isFullScreen()); return win.isFullScreen(); }));
+  ipcMain.handle('app:quit', wrap(() => { setImmediate(() => app.quit()); return true; }));
   ipcMain.handle('backup:now', wrap(() => backupNow('manual')));
   ipcMain.handle('backup:open-folder', wrap(async () => {
     const dir = path.join(docsDir(), 'Copias de seguridad');
@@ -156,6 +158,11 @@ function createWindow() {
     },
   });
   Menu.setApplicationMenu(null);
+  win.webContents.setVisualZoomLevelLimits(1, 1); // sin zoom con dos dedos
+  if (store.getSettings().fullscreen_start !== '0') win.setFullScreen(true);
+  win.webContents.on('before-input-event', (_e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen());
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());

@@ -17,5 +17,7 @@ contextBridge.exposeInMainWorld('api', {
   invoicePdf: (saleId, opts) => call('invoice:pdf', saleId, opts),
   backupNow: () => call('backup:now'),
   openBackupFolder: () => call('backup:open-folder'),
+  toggleFullscreen: () => call('win:fullscreen'),
+  quit: () => call('app:quit'),
   appInfo: () => call('app:info'),
 });

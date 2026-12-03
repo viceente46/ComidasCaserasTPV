@@ -122,3 +122,32 @@ table.t tr:hover td { background: #1b1b1b; }
 .pick button:hover { background: var(--panel2); }
 
 table.t th.right, table.t td.right { text-align: right; }
+
+/* ── Táctil: objetivos de toque grandes (mínimo 48 px), sin zoom ni resaltados ── */
+html, body { touch-action: pan-x pan-y; -webkit-tap-highlight-color: transparent; }
+::-webkit-scrollbar { width: 14px; height: 14px; }
+::-webkit-scrollbar-thumb { background: #3a3a3a; border-radius: 8px; border: 3px solid var(--bg); }
+.btn { min-height: 48px; padding: 12px 20px; font-size: 16px; }
+.btn.sm { min-height: 46px; padding: 10px 16px; font-size: 15px; border-radius: 10px; }
+#nav button { min-height: 56px; }
+.nav-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
+.nav-bottom button { min-height: 48px; background: transparent; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); }
+.clock { margin-top: 10px; }
+.cat { min-height: 56px; padding: 12px 22px; }
+.prod { min-height: 120px; }
+.qty { gap: 10px; }
+.qty button { width: 48px; height: 48px; font-size: 24px; border-radius: 10px; }
+.line { padding: 10px 4px; }
+.pay .btn { min-height: 68px; font-size: 20px; }
+.tfoot .row .btn { min-height: 52px; }
+input, select, textarea { min-height: 48px; font-size: 17px; }
+table.t td { padding: 11px 10px; }
+.tabs button { min-height: 48px; }
+.pick button { min-height: 56px; }
+.quick .btn { min-width: 76px; }
+
+/* Teclado numérico en pantalla */
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 4px; }
+.keypad button { min-height: 62px; font-size: 26px; font-weight: 600; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; }
+.keypad button:active { background: var(--gold); color: #111; }
+.keypad.wide { max-width: 420px; }
