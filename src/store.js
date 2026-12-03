@@ -4,6 +4,7 @@
  * Todos los importes se guardan en céntimos (enteros) para evitar errores de redondeo.
  */
 const crypto = require('crypto');
+const { DEFAULT_TABLES } = require('./db');
 
 const PAYMENTS = ['efectivo', 'tarjeta'];
 
@@ -363,6 +364,21 @@ function createStore(db) {
               WHERE t.active = 1 GROUP BY t.id ORDER BY t.sort, t.id`).all();
   }
 
+  /** Cambia la posición de una mesa en el plano (porcentajes 0-100). */
+  function moveTable(tableId, x, y) {
+    const nx = Number(x); const ny = Number(y);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || nx < 0 || nx > 100 || ny < 0 || ny > 100) throw new Error('Posición no válida');
+    const r = q('UPDATE dining_tables SET x = ?, y = ? WHERE id = ? AND active = 1').run(nx, ny, int(tableId, 'La mesa'));
+    if (!r.changes) throw new Error('La mesa no existe');
+    return true;
+  }
+
+  /** Devuelve las mesas a las posiciones por defecto del plano en L (no toca las cuentas abiertas). */
+  function resetTableLayout() {
+    tx(() => { for (const t of DEFAULT_TABLES) q('UPDATE dining_tables SET x = ?, y = ? WHERE name = ?').run(t.x, t.y, t.name); });
+    return listTables();
+  }
+
   /** Cuenta abierta de una mesa. Los precios siempre vienen de la tabla de productos. */
   function getTableOrder(tableId) {
     const table = q('SELECT * FROM dining_tables WHERE id = ? AND active = 1').get(int(tableId, 'La mesa'));
@@ -438,7 +454,7 @@ function createStore(db) {
   }
 
   return {
-    listTables, getTableOrder, setTableItem, clearTable, chargeTable, health,
+    listTables, moveTable, resetTableLayout, getTableOrder, setTableItem, clearTable, chargeTable, health,
     getSettings, saveSettings,
     listCategories, saveCategory, deleteCategory, listProducts, saveProduct, deleteProduct,
     listCustomers, getCustomer, saveCustomer, deleteCustomer,

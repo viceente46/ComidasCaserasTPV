@@ -21,6 +21,7 @@ const S = {
   customer: null,  // cliente elegido para facturar (o null)
   salesTab: 'tickets', salesDate: todayStr(),
   tableId: null, tableOrder: null, // mesa abierta en la pantalla «Mesas»
+  editFloor: false,                // modo «Editar plano» (arrastrar mesas)
   wantTicket: true,                // ¿imprimir ticket en el cobro en curso?
 };
 
@@ -366,16 +367,47 @@ async function viewTables() {
   const open = tables.filter((t) => t.items > 0);
   $('#view').innerHTML = `<div class="floor-top"><h1>Mesas</h1>
       <div class="legend"><span><i></i>Libre</span><span><i class="busy"></i>Con cuenta (${open.length})</span>
-      <span>${eur(open.reduce((a, t) => a + t.total_cents, 0))} por cobrar</span></div></div>
-    <div class="floor" id="floor"><div class="wall"><span>Pared · entrada</span></div>
+      <span>${eur(open.reduce((a, t) => a + t.total_cents, 0))} por cobrar</span>
+      ${S.editFloor ? '<button class="btn sm" data-act="reset-floor">↺ Plano por defecto</button>' : ''}
+      <button class="btn sm ${S.editFloor ? 'gold' : ''}" data-act="edit-floor">${S.editFloor ? '✔ Terminar de editar' : '✏ Editar plano'}</button></div></div>
+    <div class="floor ${S.editFloor ? 'editing' : ''}" id="floor">
+      <svg class="lshape" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <polygon points="0.4,0.5 99.6,0.5 99.6,99.5 62,99.5 62,52 0.4,52"/>
+        <line class="facade" x1="0.4" y1="0.5" x2="99.6" y2="0.5"/><line class="facade" x1="99.6" y1="0.5" x2="99.6" y2="99.5"/></svg>
+      <span class="facade-label">FACHADA</span>
+      ${S.editFloor ? '<div class="edit-hint">Arrastra cada mesa hasta su sitio real. Se guarda solo.</div>' : ''}
       ${tables.map((t) => `<button class="tbl ${t.kind} ${t.items ? 'busy' : ''}" style="left:${t.x}%;top:${t.y}%" data-table="${t.id}" aria-label="${esc(t.name)}">
         <span class="top"></span><span class="lab"><b>${esc(t.name)}</b><em>${t.items ? eur(t.total_cents) : 'Libre'}</em></span></button>`).join('')}
     </div>`;
+  if (S.editFloor) { enableFloorDrag($('#floor')); return; }
   $('#floor').onclick = async (e) => {
     const b = e.target.closest('[data-table]'); if (!b) return;
     S.tableId = Number(b.dataset.table); S.customer = null;
     await safe(() => go('tables'));
   };
+}
+
+/** Modo «Editar plano»: arrastrar una mesa con el dedo o el ratón y guardar su nueva posición. */
+function enableFloorDrag(floor) {
+  let drag = null;
+  const clamp = (v) => Math.min(97, Math.max(3, v));
+  floor.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-table]'); if (!b) return;
+    drag = { b, id: Number(b.dataset.table), x: null, y: null };
+    b.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  floor.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const r = floor.getBoundingClientRect();
+    drag.x = clamp(((e.clientX - r.left) / r.width) * 100); drag.y = clamp(((e.clientY - r.top) / r.height) * 100);
+    drag.b.style.left = `${drag.x}%`; drag.b.style.top = `${drag.y}%`;
+  });
+  const end = async () => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (d.x != null) await safe(() => tpvApi.store('moveTable', d.id, Math.round(d.x * 10) / 10, Math.round(d.y * 10) / 10));
+  };
+  floor.addEventListener('pointerup', end); floor.addEventListener('pointercancel', end);
 }
 
 // ───────────────────────── VENTAS ─────────────────────────
@@ -713,6 +745,8 @@ const A = {
       if (o) { S.tableOrder = o; S.customer = null; paintCart(); }
     }
   },
+  'edit-floor': () => { S.editFloor = !S.editFloor; go('tables'); },
+  'reset-floor': async () => { if (await confirmBox('Plano por defecto', 'Las mesas volverán a su sitio original en el plano en L. Las cuentas abiertas no se tocan.', 'Restablecer')) { await safe(() => tpvApi.store('resetTableLayout')); go('tables'); } },
   'back-floor': () => { S.tableId = null; S.tableOrder = null; S.customer = null; go('tables'); },
   'print-bill': () => safe(async () => { await tpvApi.printBill(S.tableId); toast('Cuenta enviada a la impresora', 'ok'); }),
   'diag': () => openDiagnostics(),
@@ -781,7 +815,7 @@ document.body.addEventListener('click', (e) => {
 });
 $('#nav').addEventListener('click', (e) => {
   const b = e.target.closest('[data-nav]'); if (!b) return;
-  if (b.dataset.nav === 'tables') { S.tableId = null; S.tableOrder = null; S.customer = null; } // «Mesas» siempre abre el plano
+  if (b.dataset.nav === 'tables') { S.tableId = null; S.tableOrder = null; S.customer = null; S.editFloor = false; } // «Mesas» siempre abre el plano
   go(b.dataset.nav);
 });
 document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); openDiagnostics(); } });

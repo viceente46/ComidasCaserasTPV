@@ -129,3 +129,16 @@ test('health(): una BD sana pasa todas las comprobaciones', () => {
   assert.equal(h.totals_mismatch, 0);
   assert.equal(h.tickets.gaps, 0);
 });
+
+test('plano: mover una mesa y restablecer el plano en L sin tocar las cuentas', () => {
+  const { s } = fresh();
+  const [v1] = s.listTables();
+  s.setTableItem(v1.id, prod(s, 'Natillas').id, 1);
+  s.moveTable(v1.id, 50, 60);
+  assert.deepEqual([s.listTables()[0].x, s.listTables()[0].y], [50, 60]);
+  assert.throws(() => s.moveTable(v1.id, 120, 10), /no válida/);
+  assert.throws(() => s.moveTable(9999, 10, 10), /no existe/);
+  s.resetTableLayout();
+  assert.deepEqual([s.listTables()[0].x, s.listTables()[0].y], [13, 28]);
+  assert.equal(s.getTableOrder(v1.id).lines.length, 1, 'la cuenta abierta sigue ahí');
+});

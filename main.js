@@ -25,7 +25,7 @@ const ALLOWED = new Set([
   'listProducts', 'saveProduct', 'deleteProduct', 'listCustomers', 'getCustomer', 'saveCustomer', 'deleteCustomer',
   'createSale', 'invoiceSale', 'voidSale', 'getSale', 'listSales', 'listInvoices', 'verifyInvoiceChain',
   'previewClosure', 'doClosure', 'getClosure', 'listClosures',
-  'listTables', 'getTableOrder', 'setTableItem', 'clearTable', 'chargeTable', 'health',
+  'listTables', 'moveTable', 'resetTableLayout', 'getTableOrder', 'setTableItem', 'clearTable', 'chargeTable', 'health',
 ]);
 // Operaciones que dejan huella en el registro (las de dinero).
 const LOGGED = new Set(['createSale', 'chargeTable', 'invoiceSale', 'voidSale', 'doClosure']);

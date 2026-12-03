@@ -157,11 +157,15 @@ const SEED = [
   ] },
 ];
 
-/** Plano por defecto: 7 veladores en dos filas y 4 banquitos pegados a la pared de abajo. */
+/**
+ * Plano por defecto, en forma de L (la esquina del local): brazo largo arriba, junto a la fachada,
+ * y brazo corto bajando por la derecha. 4 veladores + 4 banquitos en el brazo largo y 3 veladores en el corto.
+ * Se puede recolocar todo desde Mesas → «Editar plano».
+ */
 const DEFAULT_TABLES = [
-  ...[[14, 24], [38, 24], [62, 24], [86, 24], [26, 58], [50, 58], [74, 58]]
+  ...[[13, 28], [36, 28], [59, 28], [82, 28], [73, 68], [91, 68], [82, 89]]
     .map(([x, y], i) => ({ kind: 'velador', name: `Velador ${i + 1}`, x, y })),
-  ...[[17, 90], [39, 90], [61, 90], [83, 90]]
+  ...[[13, 8], [36, 8], [59, 8], [82, 8]]
     .map(([x, y], i) => ({ kind: 'banco', name: `Banco ${i + 1}`, x, y })),
 ];
 
