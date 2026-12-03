@@ -1,0 +1,42 @@
+{
+  "name": "comidacasera-tpv",
+  "productName": "Comidacasera TPV",
+  "version": "1.0.0",
+  "description": "TPV y gestión para asador de pollos: ventas por categorías, tickets, facturas y cierres de caja.",
+  "main": "main.js",
+  "author": "Comidacasera",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "postinstall": "electron-builder install-app-deps",
+    "dist": "electron-builder --win nsis"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.0.0"
+  },
+  "devDependencies": {
+    "electron": "^37.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "es.comidacasera.tpv",
+    "productName": "Comidacasera TPV",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "src/**", "renderer/**", "assets/**", "build/icon.png", "package.json"],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Comidacasera TPV",
+      "language": "3082"
+    }
+  }
+}

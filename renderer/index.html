@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comidacasera TPV</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="side">
+    <div class="brand">
+      <img src="../assets/logo.png" alt="Comidacasera">
+    </div>
+    <nav id="nav">
+      <button data-nav="tpv" class="active"><span>🛒</span> Vender</button>
+      <button data-nav="sales"><span>🧾</span> Ventas</button>
+      <button data-nav="cash"><span>💶</span> Caja</button>
+      <button data-nav="customers"><span>👥</span> Clientes</button>
+      <button data-nav="products"><span>🍗</span> Productos</button>
+      <button data-nav="settings"><span>⚙️</span> Ajustes</button>
+    </nav>
+    <div class="clock" id="clock"></div>
+  </aside>
+  <main id="view"></main>
+  <div id="modal-root"></div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
