@@ -62,13 +62,15 @@ function ticketHtml(sale, st) {
     <div class="c small">${companyLines(st).join('<br>')}</div>
     <div class="sep"></div>
     ${inv}
-    <div>Ticket nº ${String(sale.ticket_number).padStart(5, '0')}<br>${dateEs(sale.created_at)} ${timeEs(sale.created_at)}</div>
+    ${sale.bill_title
+      ? `<div class="c b" style="font-size:14px">CUENTA · ${esc(sale.bill_title)}</div><div class="c">${dateEs(sale.created_at)} ${timeEs(sale.created_at)}</div>`
+      : `<div>Ticket nº ${String(sale.ticket_number).padStart(5, '0')}<br>${dateEs(sale.created_at)} ${timeEs(sale.created_at)}</div>`}
     <div class="sep"></div>
     <table>${rows}</table>
     <div class="sep"></div>
     <div class="total"><span>TOTAL</span><span>${money(sale.total_cents)}</span></div>
-    <div>${PAY[sale.payment_method] || sale.payment_method}${sale.cash_given_cents != null
-      ? ` · Entregado ${money(sale.cash_given_cents)} · Cambio ${money(sale.change_cents)}` : ''}</div>
+    ${sale.bill_title ? '<div class="c b small">Documento informativo · no válido como ticket ni factura</div>' : `<div>${PAY[sale.payment_method] || sale.payment_method}${sale.cash_given_cents != null
+      ? ` · Entregado ${money(sale.cash_given_cents)} · Cambio ${money(sale.change_cents)}` : ''}</div>`}
     <div class="sep"></div>
     <table class="small"><tr><td>IVA</td><td class="r">Base</td><td class="r">Cuota</td></tr>${vat}</table>
     ${cust}

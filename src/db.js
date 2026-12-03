@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -83,7 +83,8 @@ CREATE TABLE IF NOT EXISTS sales (
   invoice_issued_at TEXT,
   invoice_customer TEXT,                  -- copia (JSON) de los datos del cliente en el momento de facturar
   invoice_prev_hash TEXT,
-  invoice_hash TEXT
+  invoice_hash TEXT,
+  table_name TEXT NOT NULL DEFAULT ''     -- mesa de la que viene la venta (vacío = venta directa)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_sales_invoice_number ON sales(invoice_number) WHERE invoice_number IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_sales_created ON sales(created_at);
@@ -99,6 +100,24 @@ CREATE TABLE IF NOT EXISTS sale_items (
   vat_rate INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_items_sale ON sale_items(sale_id);
+
+-- Plano de mesas (veladores y banquitos) y cuentas abiertas. Todo vive en la base de datos:
+-- una cuenta abierta sobrevive a un corte de luz o a un reinicio del programa.
+CREATE TABLE IF NOT EXISTS dining_tables (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,                     -- velador | banco
+  name TEXT NOT NULL,
+  x REAL NOT NULL,                        -- posición en el plano (% del ancho)
+  y REAL NOT NULL,                        -- posición en el plano (% del alto)
+  sort INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS table_items (
+  table_id INTEGER NOT NULL REFERENCES dining_tables(id),
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  qty INTEGER NOT NULL,
+  PRIMARY KEY (table_id, product_id)
+);
 `;
 
 const DEFAULT_SETTINGS = {
@@ -117,6 +136,7 @@ const DEFAULT_SETTINGS = {
   auto_print_ticket: '1',
   default_float_cents: '0',
   fullscreen_start: '1',
+  backup_extra_dir: '',   // carpeta extra (pendrive / OneDrive) donde copiar también las copias de seguridad
 };
 
 /** Productos de ejemplo (editables desde la pantalla "Productos"). */
@@ -137,11 +157,28 @@ const SEED = [
   ] },
 ];
 
+/** Plano por defecto: 7 veladores en dos filas y 4 banquitos pegados a la pared de abajo. */
+const DEFAULT_TABLES = [
+  ...[[14, 24], [38, 24], [62, 24], [86, 24], [26, 58], [50, 58], [74, 58]]
+    .map(([x, y], i) => ({ kind: 'velador', name: `Velador ${i + 1}`, x, y })),
+  ...[[17, 90], [39, 90], [61, 90], [83, 90]]
+    .map(([x, y], i) => ({ kind: 'banco', name: `Banco ${i + 1}`, x, y })),
+];
+
+function seedTables(db) {
+  const n = db.prepare('SELECT COUNT(*) AS n FROM dining_tables').get().n;
+  if (n > 0) return;
+  const add = db.prepare('INSERT INTO dining_tables (kind, name, x, y, sort) VALUES (?, ?, ?, ?, ?)');
+  DEFAULT_TABLES.forEach((t, i) => add.run(t.kind, t.name, t.x, t.y, i));
+}
+
 function openDb(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const Database = require('better-sqlite3');
   const db = new Database(file);
   db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = FULL');   // cada venta llega al disco antes de confirmarse (aguanta cortes de luz)
+  db.pragma('busy_timeout = 5000');
   db.pragma('foreign_keys = ON');
   return db;
 }
@@ -162,7 +199,18 @@ function migrate(db) {
       const id = Number(addCat.run(c.cat, c.icon, ci).lastInsertRowid);
       c.items.forEach(([name, price, vat], pi) => addProd.run(id, name, price, vat, pi));
     });
+    seedTables(db);
+    return;
+  }
+  // Bases de datos creadas con versiones anteriores
+  if (Number(row.value) < 2) {
+    const cols = db.prepare('PRAGMA table_info(sales)').all().map((c) => c.name);
+    if (!cols.includes('table_name')) db.exec("ALTER TABLE sales ADD COLUMN table_name TEXT NOT NULL DEFAULT ''");
+    const setSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+    for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) setSetting.run(k, v);
+    seedTables(db);
+    db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(String(SCHEMA_VERSION));
   }
 }
 
-module.exports = { openDb, migrate, DEFAULT_SETTINGS, SCHEMA_VERSION };
+module.exports = { openDb, migrate, DEFAULT_SETTINGS, DEFAULT_TABLES, SCHEMA_VERSION };

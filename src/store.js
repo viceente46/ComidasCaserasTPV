@@ -35,8 +35,13 @@ function breakdown(items) {
 function createStore(db) {
   const q = (sql) => db.prepare(sql);
 
+  // Transacción atómica y reentrante: si ya hay una abierta, la función se une a ella
+  // (así cobrar una mesa = crear la venta + vaciar la mesa, todo o nada).
+  let depth = 0;
   function tx(fn) {
-    db.exec('BEGIN');
+    if (depth > 0) return fn();
+    db.exec('BEGIN IMMEDIATE');
+    depth += 1;
     try {
       const out = fn();
       db.exec('COMMIT');
@@ -44,6 +49,8 @@ function createStore(db) {
     } catch (e) {
       try { db.exec('ROLLBACK'); } catch (_) { /* ya revertido */ }
       throw e;
+    } finally {
+      depth -= 1;
     }
   }
 
@@ -204,7 +211,7 @@ function createStore(db) {
    * Registra una venta. Los precios se leen siempre de la base de datos (nunca del cliente).
    * items: [{ product_id, qty }]
    */
-  function createSale({ items, payment_method, cash_given_cents = null, customer_id = null, invoice = false }) {
+  function createSale({ items, payment_method, cash_given_cents = null, customer_id = null, invoice = false, table_name = '' }) {
     if (!Array.isArray(items) || items.length === 0) throw new Error('El ticket está vacío');
     if (!PAYMENTS.includes(payment_method)) throw new Error('Forma de pago no válida');
     if (invoice && !customer_id) throw new Error('Para facturar hay que elegir un cliente');
@@ -230,8 +237,9 @@ function createStore(db) {
       }
 
       const saleId = Number(q(`INSERT INTO sales (ticket_number, created_at, payment_method, total_cents, base_cents, vat_cents,
-                                cash_given_cents, change_cents, customer_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(nextCounter('ticket'), stamp(), payment_method, total, base, vat, given, change, customer_id || null).lastInsertRowid);
+                                cash_given_cents, change_cents, customer_id, table_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(nextCounter('ticket'), stamp(), payment_method, total, base, vat, given, change, customer_id || null,
+          String(table_name || '')).lastInsertRowid);
       const add = q('INSERT INTO sale_items (sale_id, product_id, name, qty, unit_price_cents, vat_rate) VALUES (?, ?, ?, ?, ?, ?)');
       for (const l of lines) add.run(saleId, l.product_id, l.name, l.qty, l.unit_price_cents, l.vat_rate);
       if (invoice) issueInvoice(saleId, customer_id);
@@ -313,7 +321,7 @@ function createStore(db) {
 
   /** Lo vendido desde el último cierre (todavía abierto). */
   function previewClosure() {
-    return summarize('closure_id IS NULL', []);
+    return { ...summarize('closure_id IS NULL', []), open_tables: q('SELECT COUNT(DISTINCT table_id) AS n FROM table_items').get().n };
   }
 
   function doClosure({ opening_float_cents = 0, counted_cash_cents, notes = '' }) {
@@ -344,7 +352,93 @@ function createStore(db) {
     return q('SELECT * FROM closures ORDER BY id DESC LIMIT ?').all(limit);
   }
 
+  // ───────────────────────── Mesas (veladores y banquitos) ─────────────────────────
+  /** Plano completo con el estado de cada mesa: libre o con cuenta abierta (nº de artículos e importe). */
+  function listTables() {
+    return q(`SELECT t.id, t.kind, t.name, t.x, t.y,
+                     COALESCE(SUM(i.qty), 0) AS items, COALESCE(SUM(i.qty * p.price_cents), 0) AS total_cents
+              FROM dining_tables t
+              LEFT JOIN table_items i ON i.table_id = t.id
+              LEFT JOIN products p ON p.id = i.product_id
+              WHERE t.active = 1 GROUP BY t.id ORDER BY t.sort, t.id`).all();
+  }
+
+  /** Cuenta abierta de una mesa. Los precios siempre vienen de la tabla de productos. */
+  function getTableOrder(tableId) {
+    const table = q('SELECT * FROM dining_tables WHERE id = ? AND active = 1').get(int(tableId, 'La mesa'));
+    if (!table) throw new Error('La mesa no existe');
+    const lines = q(`SELECT i.product_id, p.name, i.qty, p.price_cents AS unit_price_cents, p.vat_rate
+                     FROM table_items i JOIN products p ON p.id = i.product_id
+                     WHERE i.table_id = ? ORDER BY i.rowid`).all(table.id);
+    const total_cents = lines.reduce((s, l) => s + l.qty * l.unit_price_cents, 0);
+    return { table, lines, total_cents, items: lines.reduce((s, l) => s + l.qty, 0) };
+  }
+
+  /** Suma o resta unidades de un producto en la cuenta de una mesa (delta = +1 / −1…). */
+  function setTableItem(tableId, productId, delta) {
+    const tid = int(tableId, 'La mesa'); const pid = int(productId, 'El producto'); const d = int(delta, 'La cantidad');
+    if (d === 0 || Math.abs(d) > 99) throw new Error('Cantidad no válida');
+    return tx(() => {
+      getTableOrder(tid); // comprueba que la mesa existe
+      const cur = q('SELECT qty FROM table_items WHERE table_id = ? AND product_id = ?').get(tid, pid);
+      if (!cur && d < 0) return getTableOrder(tid);
+      if (d > 0 && !q('SELECT 1 AS x FROM products WHERE id = ? AND active = 1').get(pid)) throw new Error('Ese producto ya no existe');
+      const next = Math.min(99, (cur ? cur.qty : 0) + d);
+      if (next <= 0) q('DELETE FROM table_items WHERE table_id = ? AND product_id = ?').run(tid, pid);
+      else q('INSERT INTO table_items (table_id, product_id, qty) VALUES (?, ?, ?) ON CONFLICT(table_id, product_id) DO UPDATE SET qty = excluded.qty')
+        .run(tid, pid, next);
+      return getTableOrder(tid);
+    });
+  }
+
+  function clearTable(tableId) {
+    const tid = int(tableId, 'La mesa');
+    q('DELETE FROM table_items WHERE table_id = ?').run(tid);
+    return getTableOrder(tid);
+  }
+
+  /**
+   * Cobra la cuenta de una mesa: crea la venta y deja la mesa libre en una única transacción.
+   * Si algo falla (producto retirado, efectivo insuficiente…) la cuenta se queda como estaba.
+   */
+  function chargeTable({ table_id, payment_method, cash_given_cents = null, customer_id = null, invoice = false }) {
+    return tx(() => {
+      const order = getTableOrder(table_id);
+      if (order.lines.length === 0) throw new Error('La mesa no tiene nada apuntado');
+      const sale = createSale({
+        items: order.lines.map((l) => ({ product_id: l.product_id, qty: l.qty })),
+        payment_method, cash_given_cents, customer_id, invoice, table_name: order.table.name,
+      });
+      q('DELETE FROM table_items WHERE table_id = ?').run(order.table.id);
+      return sale;
+    });
+  }
+
+  // ───────────────────────── Salud de los datos ─────────────────────────
+  /** Comprobaciones de integridad para la ventana de Diagnóstico. */
+  function health() {
+    const integrity = q('PRAGMA integrity_check').all().map((r) => Object.values(r)[0]);
+    const fk = q('PRAGMA foreign_key_check').all().length;
+    const t = q('SELECT COUNT(*) AS n, MIN(ticket_number) AS lo, MAX(ticket_number) AS hi FROM sales').get();
+    const dup = q('SELECT COUNT(*) AS n FROM (SELECT ticket_number FROM sales GROUP BY ticket_number HAVING COUNT(*) > 1)').get().n;
+    const mismatch = q(`SELECT COUNT(*) AS n FROM sales s WHERE s.total_cents !=
+      (SELECT COALESCE(SUM(qty * unit_price_cents), 0) FROM sale_items WHERE sale_id = s.id)`).get().n;
+    const orphans = q('SELECT COUNT(*) AS n FROM sale_items WHERE sale_id NOT IN (SELECT id FROM sales)').get().n;
+    return {
+      integrity_ok: integrity.length === 1 && integrity[0] === 'ok',
+      integrity: integrity.slice(0, 10),
+      foreign_key_problems: fk,
+      tickets: { count: t.n, gaps: t.n ? (t.hi - t.lo + 1) - t.n : 0, duplicates: dup },
+      totals_mismatch: mismatch,
+      orphan_items: orphans,
+      invoice_chain: verifyInvoiceChain(),
+      open_tables: q('SELECT COUNT(DISTINCT table_id) AS n FROM table_items').get().n,
+      pending_sales: q("SELECT COUNT(*) AS n FROM sales WHERE closure_id IS NULL AND status = 'ok'").get().n,
+    };
+  }
+
   return {
+    listTables, getTableOrder, setTableItem, clearTable, chargeTable, health,
     getSettings, saveSettings,
     listCategories, saveCategory, deleteCategory, listProducts, saveProduct, deleteProduct,
     listCustomers, getCustomer, saveCustomer, deleteCustomer,

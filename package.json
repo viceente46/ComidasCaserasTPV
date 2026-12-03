@@ -1,7 +1,7 @@
 {
   "name": "comidacasera-tpv",
   "productName": "Comidacasera TPV",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "TPV y gestión para asador de pollos: ventas por categorías, tickets, facturas y cierres de caja.",
   "main": "main.js",
   "author": "Comidacasera",

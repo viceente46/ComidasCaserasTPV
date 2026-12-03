@@ -20,7 +20,13 @@ const S = {
   cart: new Map(), // product_id -> qty
   customer: null,  // cliente elegido para facturar (o null)
   salesTab: 'tickets', salesDate: todayStr(),
+  tableId: null, tableOrder: null, // mesa abierta en la pantalla «Mesas»
+  wantTicket: true,                // ¿imprimir ticket en el cobro en curso?
 };
+
+// Lo que falle en la pantalla queda anotado en el registro (ventana Diagnóstico).
+window.addEventListener('error', (e) => tpvApi.logRenderer('error', `${e.message} @ ${e.filename}:${e.lineno}`));
+window.addEventListener('unhandledrejection', (e) => tpvApi.logRenderer('error', `Promesa rechazada: ${(e.reason && (e.reason.stack || e.reason.message)) || e.reason}`));
 
 let toastTimer = null;
 function toast(msg, kind = '') {
@@ -37,11 +43,14 @@ async function safe(fn) {
 
 // ───────────────────────── Modal ─────────────────────────
 function closeModal() { $('#modal-root').innerHTML = ''; document.onkeydown = null; }
-function openModal(html, { wide = false, onMount } = {}) {
+function openModal(html, { wide = false, locked = false, onMount } = {}) {
   const root = $('#modal-root');
   root.innerHTML = `<div class="backdrop"><div class="modal ${wide ? 'wide' : ''}">${html}</div></div>`;
-  root.querySelector('.backdrop').addEventListener('mousedown', (e) => { if (e.target.classList.contains('backdrop')) closeModal(); });
-  document.onkeydown = (e) => { if (e.key === 'Escape') closeModal(); };
+  if (locked) document.onkeydown = null; // aviso obligatorio: sólo se cierra con sus botones
+  else {
+    root.querySelector('.backdrop').addEventListener('mousedown', (e) => { if (e.target.classList.contains('backdrop')) closeModal(); });
+    document.onkeydown = (e) => { if (e.key === 'Escape') closeModal(); };
+  }
   const first = root.querySelector('input:not([type=hidden]), select, textarea');
   if (first) first.focus();
   if (onMount) onMount(root.querySelector('.modal'));
@@ -101,7 +110,7 @@ async function loadCatalog() {
 }
 
 // ───────────────────────── Navegación ─────────────────────────
-const VIEWS = { tpv: viewTPV, sales: viewSales, cash: viewCash, customers: viewCustomers, products: viewProducts, settings: viewSettings };
+const VIEWS = { tpv: viewTPV, tables: viewTables, sales: viewSales, cash: viewCash, customers: viewCustomers, products: viewProducts, settings: viewSettings };
 
 async function go(view) {
   S.view = view;
@@ -112,6 +121,19 @@ async function go(view) {
 // ───────────────────────── VENDER ─────────────────────────
 const cartLines = () => [...S.cart.entries()].map(([id, qty]) => ({ p: S.prods.find((x) => x.id === id), qty })).filter((l) => l.p);
 const cartTotal = () => cartLines().reduce((s, l) => s + l.p.price_cents * l.qty, 0);
+
+/** ¿Estamos apuntando en una mesa (cuenta guardada en la BD) o en el mostrador (carrito en memoria)? */
+const inTable = () => S.view === 'tables' && S.tableId != null && !!S.tableOrder;
+const orderLines = () => (inTable()
+  ? S.tableOrder.lines.map((l) => ({ p: { id: l.product_id, name: l.name, price_cents: l.unit_price_cents }, qty: l.qty }))
+  : cartLines());
+const orderTotal = () => (inTable() ? S.tableOrder.total_cents : cartTotal());
+
+function tableHead() {
+  if (!inTable()) return '<h2>Ticket actual</h2>';
+  const t = S.tableOrder.table;
+  return `<div class="thead"><button class="btn sm" data-act="back-floor">← Mesas</button><h2>${t.kind === 'velador' ? '🪑' : '🛋️'} ${esc(t.name)}</h2></div>`;
+}
 
 function viewTPV() {
   const prods = S.prods.filter((p) => p.category_id === S.activeCat);
@@ -124,12 +146,12 @@ function viewTPV() {
         : '<div class="empty">No hay productos en esta categoría.<br>Añádelos en “Productos”.</div>'}</div>
     </section>
     <section class="ticket">
-      <h2>Ticket actual</h2>
+      ${tableHead()}
       <div class="lines" id="lines"></div>
       <div class="tfoot">
         <div id="custbox"></div>
         <div class="total"><span>TOTAL</span><span id="total">0,00 €</span></div>
-        <div class="row"><button class="btn grow" data-act="clear">Vaciar</button><button class="btn grow" data-act="pick-customer">🧾 Factura a cliente</button></div>
+        <div class="row"><button class="btn grow" data-act="clear">Vaciar</button>${inTable() ? '<button class="btn grow" data-act="print-bill">🖨 Cuenta</button>' : ''}<button class="btn grow" data-act="pick-customer">🧾 Factura a cliente</button></div>
         <div class="pay"><button class="btn gold" data-act="pay-cash">💶 Efectivo</button><button class="btn gold" data-act="pay-card">💳 Tarjeta</button></div>
       </div>
     </section>
@@ -142,21 +164,26 @@ function viewTPV() {
   paintCart();
 }
 
-function addToCart(id, delta) {
+async function addToCart(id, delta) {
+  if (inTable()) { // la cuenta de la mesa se guarda en la base de datos en cada toque
+    const order = await safe(() => tpvApi.store('setTableItem', S.tableId, id, delta));
+    if (order) { S.tableOrder = order; paintCart(); }
+    return;
+  }
   const next = (S.cart.get(id) || 0) + delta;
   if (next <= 0) S.cart.delete(id); else S.cart.set(id, Math.min(next, 99));
   paintCart();
 }
 
 function paintCart() {
-  const lines = cartLines();
+  const lines = orderLines();
   const box = $('#lines'); if (!box) return;
   box.innerHTML = lines.length ? lines.map(({ p, qty }) => `
     <div class="line"><span class="nm">${esc(p.name)}</span><span class="right"><b>${eur(p.price_cents * qty)}</b></span>
       <span class="muted">${eur(p.price_cents)} c/u</span>
       <span class="qty"><button data-id="${p.id}" data-q="-1">−</button><b>${qty}</b><button data-id="${p.id}" data-q="1">+</button></span>
     </div>`).join('') : '<div class="empty">Toca un producto para añadirlo</div>';
-  $('#total').textContent = eur(cartTotal());
+  $('#total').textContent = eur(orderTotal());
   $('#custbox').innerHTML = S.customer ? `<div class="cust-chip"><span>🧾 Factura a: <b>${esc(S.customer.name)}</b><br><span class="muted">${esc(S.customer.nif)}</span></span>
     <button class="btn sm" data-act="unset-customer">Quitar</button></div>` : '';
 }
@@ -224,23 +251,54 @@ async function finishSale(method, cashGiven) {
   try { await finishSaleInner(method, cashGiven); } finally { selling = false; }
 }
 
+/** Pregunta «¿con ticket o sin ticket?» dentro de la ventana de cobro (por defecto, lo que diga Ajustes). */
+function ticketChoiceHtml() {
+  const on = S.wantTicket;
+  return `<div class="tkbox"><span>Ticket en papel</span><div class="seg">
+    <button type="button" data-tk="1" class="${on ? 'on' : ''}">🖨 Con ticket</button>
+    <button type="button" data-tk="0" class="${on ? '' : 'on'}">🚫 Sin ticket</button></div></div>`;
+}
+function bindTicketChoice(m) {
+  m.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tk]'); if (!b) return;
+    S.wantTicket = b.dataset.tk === '1';
+    m.querySelectorAll('[data-tk]').forEach((x) => x.classList.toggle('on', x === b));
+  });
+}
+
+/** Manda el ticket a la impresora térmica. Si falla, la venta ya está guardada y se ofrece reintentar. */
+async function printTicketSafe(saleId) {
+  for (;;) {
+    try { await tpvApi.printTicket(saleId); return true; } catch (e) {
+      const retry = await new Promise((resolve) => {
+        const m = openModal(`<h2>⚠ No se ha podido imprimir el ticket</h2><p>${esc(e.message)}</p>
+          <p class="muted">La venta ya está cobrada y guardada. Revisa que la impresora esté encendida, con papel y bien conectada. Podrás reimprimir el ticket desde «Ventas».</p>
+          <div class="actions"><button class="btn" data-x="skip">Seguir sin ticket</button><button class="btn gold" data-x="retry">🖨 Reintentar</button></div>`, { locked: true });
+        m.addEventListener('click', (ev) => { const x = ev.target.closest('[data-x]'); if (!x) return; closeModal(); resolve(x.dataset.x === 'retry'); });
+      });
+      if (!retry) return false;
+    }
+  }
+}
+
 async function finishSaleInner(method, cashGiven) {
-  const items = cartLines().map((l) => ({ product_id: l.p.id, qty: l.qty }));
+  const wantTicket = S.wantTicket;
   const invoice = !!S.customer;
-  const sale = await safe(() => tpvApi.store('createSale', {
-    items, payment_method: method, cash_given_cents: cashGiven, customer_id: S.customer ? S.customer.id : null, invoice,
-  }));
+  const common = { payment_method: method, cash_given_cents: cashGiven, customer_id: S.customer ? S.customer.id : null, invoice };
+  const wasTable = inTable();
+  const sale = await safe(() => (wasTable
+    ? tpvApi.store('chargeTable', { table_id: S.tableId, ...common })
+    : tpvApi.store('createSale', { items: cartLines().map((l) => ({ product_id: l.p.id, qty: l.qty })), ...common })));
   if (!sale) return;
   closeModal();
-  resetSale();
+  if (wasTable) { S.tableId = null; S.tableOrder = null; S.customer = null; } else resetSale();
   let msg = `Cobrado ${eur(sale.total_cents)}`;
   if (sale.change_cents) msg += ` · Cambio ${eur(sale.change_cents)}`;
-  if (S.settings.auto_print_ticket === '1') {
-    try { await tpvApi.printTicket(sale.id); } catch (e) { toast(`${msg} — ${e.message}`, 'err'); }
-  }
+  if (wantTicket && !(await printTicketSafe(sale.id))) msg += ' · sin ticket';
   if (invoice) {
-    try { await tpvApi.invoicePdf(sale.id); msg += ` · Factura ${sale.invoice_number}`; } catch (e) { toast(e.message, 'err'); return; }
+    try { await tpvApi.invoicePdf(sale.id); msg += ` · Factura ${sale.invoice_number}`; } catch (e) { toast(e.message, 'err'); }
   }
+  if (wasTable) await safe(() => go('tables')); // vuelve al plano con la mesa ya libre
   toast(msg, 'ok');
   if (sale.change_cents) showChange(sale);
 }
@@ -253,8 +311,9 @@ function showChange(sale) {
 }
 
 function payCash() {
-  const total = cartTotal();
-  if (!total) { toast('El ticket está vacío', 'err'); return; }
+  const total = orderTotal();
+  if (!total) { toast('La cuenta está vacía', 'err'); return; }
+  S.wantTicket = S.settings.auto_print_ticket === '1';
   const quick = [5, 10, 20, 50].filter((n) => n * 100 >= total);
   const m = openModal(`<h2>Cobro en efectivo</h2>
     <div class="bigline"><span>Total</span><b>${eur(total)}</b></div>
@@ -262,8 +321,9 @@ function payCash() {
     <div class="quick"><button class="btn" data-g="${total}">Justo</button>${quick.map((n) => `<button class="btn" data-g="${n * 100}">${n} €</button>`).join('')}</div>
     ${keypadHtml()}
     <div class="bigline"><span>Cambio</span><b id="chg">0,00 €</b></div>
+    ${ticketChoiceHtml()}
     <div class="actions"><button class="btn" data-x="no">Cancelar</button><button class="btn gold" data-x="ok">Cobrar</button></div>`, { wide: false });
-  const inp = $('#given', m); inp.select();
+  const inp = $('#given', m); inp.select(); bindTicketChoice(m);
   const upd = () => { const g = parseEur(inp.value); $('#chg', m).textContent = g != null && g >= total ? eur(g - total) : '—'; };
   inp.oninput = upd; upd(); bindKeypad(m, [inp], upd);
   const confirm = () => {
@@ -280,8 +340,42 @@ function payCash() {
 }
 
 async function payCard() {
-  if (!cartTotal()) { toast('El ticket está vacío', 'err'); return; }
-  if (await confirmBox('Cobro con tarjeta', `Cobrar ${eur(cartTotal())} con tarjeta. ¿El datáfono ha aprobado el pago?`, 'Sí, cobrado')) finishSale('tarjeta', null);
+  const total = orderTotal();
+  if (!total) { toast('La cuenta está vacía', 'err'); return; }
+  S.wantTicket = S.settings.auto_print_ticket === '1';
+  const m = openModal(`<h2>Cobro con tarjeta</h2>
+    <div class="bigline"><span>Total</span><b>${eur(total)}</b></div>
+    <p class="muted">Cobra en el datáfono y confirma cuando haya aprobado el pago.</p>
+    ${ticketChoiceHtml()}
+    <div class="actions"><button class="btn" data-x="no">Cancelar</button><button class="btn gold" data-x="ok">✔ Cobrado con tarjeta</button></div>`);
+  bindTicketChoice(m);
+  m.addEventListener('click', (e) => {
+    const x = e.target.closest('[data-x]'); if (!x) return;
+    if (x.dataset.x === 'ok') finishSale('tarjeta', null); else closeModal();
+  });
+}
+
+// ───────────────────────── MESAS ─────────────────────────
+async function viewTables() {
+  if (S.tableId != null) { // dentro de una mesa: misma pantalla de venta, pero la cuenta vive en la BD
+    S.tableOrder = await tpvApi.store('getTableOrder', S.tableId);
+    viewTPV();
+    return;
+  }
+  const tables = await tpvApi.store('listTables');
+  const open = tables.filter((t) => t.items > 0);
+  $('#view').innerHTML = `<div class="floor-top"><h1>Mesas</h1>
+      <div class="legend"><span><i></i>Libre</span><span><i class="busy"></i>Con cuenta (${open.length})</span>
+      <span>${eur(open.reduce((a, t) => a + t.total_cents, 0))} por cobrar</span></div></div>
+    <div class="floor" id="floor"><div class="wall"><span>Pared · entrada</span></div>
+      ${tables.map((t) => `<button class="tbl ${t.kind} ${t.items ? 'busy' : ''}" style="left:${t.x}%;top:${t.y}%" data-table="${t.id}" aria-label="${esc(t.name)}">
+        <span class="top"></span><span class="lab"><b>${esc(t.name)}</b><em>${t.items ? eur(t.total_cents) : 'Libre'}</em></span></button>`).join('')}
+    </div>`;
+  $('#floor').onclick = async (e) => {
+    const b = e.target.closest('[data-table]'); if (!b) return;
+    S.tableId = Number(b.dataset.table); S.customer = null;
+    await safe(() => go('tables'));
+  };
 }
 
 // ───────────────────────── VENTAS ─────────────────────────
@@ -303,7 +397,7 @@ async function salesTickets() {
       <div class="grow"></div><div class="right"><div class="muted">${ok.length} tickets</div><div class="v" style="font-size:24px;font-weight:800;color:var(--gold)">${eur(total)}</div></div></div>
     <div class="card"><table class="t"><thead><tr><th>Nº</th><th>Hora</th><th>Pago</th><th class="right">Total</th><th>Estado</th><th></th></tr></thead><tbody>
     ${sales.map((s) => `<tr>
-      <td>${String(s.ticket_number).padStart(5, '0')}</td><td>${hhmm(s.created_at)}</td><td>${s.payment_method === 'efectivo' ? '💶 Efectivo' : '💳 Tarjeta'}</td>
+      <td>${String(s.ticket_number).padStart(5, '0')}${s.table_name ? `<br><span class="muted">${esc(s.table_name)}</span>` : ''}</td><td>${hhmm(s.created_at)}</td><td>${s.payment_method === 'efectivo' ? '💶 Efectivo' : '💳 Tarjeta'}</td>
       <td class="right"><b>${eur(s.total_cents)}</b></td>
       <td>${s.status === 'anulada' ? `<span class="tag err" title="${esc(s.void_reason)}">Anulado</span>` : s.invoice_number ? `<span class="tag gold">${esc(s.invoice_number)}</span>` : '<span class="tag ok">Cobrado</span>'}${s.closure_id ? ' <span class="tag">Cerrado</span>' : ''}</td>
       <td class="right">${s.status === 'ok' ? `
@@ -341,6 +435,7 @@ async function viewCash() {
     <div class="stat"><div class="k">Efectivo</div><div class="v">${eur(p.cash_cents)}</div></div>
     <div class="stat"><div class="k">Tarjeta</div><div class="v">${eur(p.card_cents)}</div></div>
   </div>
+  ${p.open_tables ? `<div class="card warn">⚠ Hay <b>${p.open_tables}</b> ${p.open_tables === 1 ? 'mesa' : 'mesas'} con la cuenta sin cobrar. No entran en este cierre hasta que se cobren.</div>` : ''}
   <div class="two">
     <div class="card"><h2>Cerrar caja</h2>
       <div class="form-grid">
@@ -469,13 +564,17 @@ async function viewSettings() {
   <div class="card"><h2>Impresión</h2><div class="form-grid">
     <label class="f">Impresora de tickets (térmica)<select data-s="ticket_printer">${opt(st.ticket_printer)}</select></label>
     <label class="f">Ancho del rollo<select data-s="ticket_width_mm"><option value="80" ${st.ticket_width_mm !== '58' ? 'selected' : ''}>80 mm</option><option value="58" ${st.ticket_width_mm === '58' ? 'selected' : ''}>58 mm</option></select></label>
-    <label class="f">Imprimir ticket al cobrar<select data-s="auto_print_ticket"><option value="1" ${st.auto_print_ticket === '1' ? 'selected' : ''}>Sí, automáticamente</option><option value="0" ${st.auto_print_ticket !== '1' ? 'selected' : ''}>No (sólo si lo pido)</option></select></label>
+    <label class="f">Ticket al cobrar (opción por defecto)<select data-s="auto_print_ticket"><option value="1" ${st.auto_print_ticket === '1' ? 'selected' : ''}>Con ticket (se imprime solo)</option><option value="0" ${st.auto_print_ticket !== '1' ? 'selected' : ''}>Sin ticket</option></select></label>
     <label class="f">Al abrir el programa<select data-s="fullscreen_start"><option value="1" ${st.fullscreen_start !== '0' ? 'selected' : ''}>Pantalla completa</option><option value="0" ${st.fullscreen_start === '0' ? 'selected' : ''}>Ventana normal</option></select></label>
     <label class="f">Fondo de caja habitual (€)<input id="s_float" inputmode="decimal" value="${inputEur(Number(st.default_float_cents || 0))}"></label>
   </div><div class="row"><button class="btn" data-act="test-print">🖨 Probar impresión</button><span class="muted">Las facturas se guardan como PDF en Documentos\\Comidacasera\\Facturas</span></div></div>
   <div class="card"><h2>Copias de seguridad</h2>
-    <p class="muted">Se hace una copia automática al abrir y al cerrar el programa (en Documentos\\Comidacasera\\Copias de seguridad). Copia esa carpeta a un pendrive o a la nube de vez en cuando.</p>
+    <p class="muted">Se hace una copia automática al abrir, cada hora, al cerrar caja y al cerrar el programa (en Documentos\\Comidacasera\\Copias de seguridad). Copia esa carpeta a un pendrive o a la nube de vez en cuando.</p>
+    <div class="form-grid" style="margin-bottom:12px"><label class="f full">Segunda copia en otra carpeta (pendrive, OneDrive, Dropbox…) — opcional<input data-s="backup_extra_dir" placeholder="Ej.: E:\\Copias TPV   o   C:\\Users\\Pepe\\OneDrive\\Copias TPV" value="${esc(st.backup_extra_dir)}"></label></div>
     <div class="row"><button class="btn" data-act="backup">Hacer copia ahora</button><button class="btn" data-act="open-backups">Abrir carpeta</button></div></div>
+  <div class="card"><h2>Estado del sistema</h2>
+    <p class="muted">Comprueba la base de datos, consulta los errores registrados, repara o recupera una copia de seguridad. Atajo: Ctrl + Mayús + D.</p>
+    <div class="row"><button class="btn" data-act="diag">🛠 Abrir diagnóstico</button></div></div>
   <div class="row"><button class="btn gold" data-act="save-settings">Guardar ajustes</button><span class="muted">Versión ${esc(info && info.version)}</span></div>`;
 }
 
@@ -488,11 +587,135 @@ async function saveSettings() {
   toast('Ajustes guardados', 'ok');
 }
 
+// ───────────────────────── DIAGNÓSTICO ─────────────────────────
+const fmtDT = (iso) => { const d = new Date(iso); return `${d.toLocaleDateString('es-ES')} ${d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}`; };
+const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
+
+function healthProblems(d) {
+  const h = d.health; const out = [];
+  if (!h.integrity_ok) out.push('La base de datos tiene errores de integridad');
+  if (h.foreign_key_problems) out.push('Hay datos con referencias rotas');
+  if (h.tickets.gaps || h.tickets.duplicates) out.push('La numeración de tickets tiene huecos o repetidos');
+  if (h.totals_mismatch) out.push('Hay tickets cuyo total no coincide con sus líneas');
+  if (!h.invoice_chain.ok) out.push(`La cadena de facturas está alterada en ${h.invoice_chain.broken_at}`);
+  if (d.startup && (d.startup.recovered || !d.startup.ok)) out.push('Al arrancar hubo que recuperar una copia de seguridad');
+  return out;
+}
+
+async function openDiagnostics(note = '') {
+  const [d, logs] = await Promise.all([safe(() => tpvApi.diagInfo()), safe(() => tpvApi.diagLogs(true))]);
+  if (!d) return;
+  const h = d.health; const problems = healthProblems(d);
+  const row = (ok, label, detail = '') => `<div class="chk ${ok ? 'ok' : 'bad'}"><span class="ic">${ok ? '✔' : '✖'}</span><b>${esc(label)}</b><span class="muted">${esc(detail)}</span></div>`;
+  const info = (label, detail) => `<div class="chk"><span class="ic">ℹ</span><b>${esc(label)}</b><span class="muted">${esc(detail)}</span></div>`;
+  const last = d.backups[0];
+  const m = openModal(`<h2>🛠 Diagnóstico ${problems.length ? '<span class="tag err">Requiere atención</span>' : '<span class="tag ok">Todo en orden</span>'}</h2>
+    ${note ? `<div class="banner">${esc(note)}</div>` : ''}
+    ${problems.length ? `<div class="banner">${problems.map((x) => `• ${esc(x)}`).join('<br>')}</div>` : ''}
+    <div class="diag-grid">
+      <div class="card"><h3>Comprobaciones</h3>
+        ${row(h.integrity_ok, 'Base de datos íntegra', h.integrity_ok ? mb(d.db_bytes) : h.integrity.join(' · '))}
+        ${row(!h.foreign_key_problems, 'Sin referencias rotas')}
+        ${row(!h.tickets.gaps && !h.tickets.duplicates, 'Tickets sin huecos ni repetidos', `${h.tickets.count} tickets`)}
+        ${row(!h.totals_mismatch && !h.orphan_items, 'Los totales cuadran con las líneas')}
+        ${row(h.invoice_chain.ok, 'Cadena de facturas íntegra', `${h.invoice_chain.count ?? 0} facturas`)}
+        ${row(d.journal_mode === 'wal' && d.synchronous === 'FULL', 'Guardado seguro ante cortes de luz', `${d.journal_mode.toUpperCase()} · ${d.synchronous}`)}
+        ${row(!!last, 'Copias de seguridad', last ? `última: ${fmtDT(last.mtime)} · ${d.backups_total} guardadas` : 'no hay ninguna')}
+        ${info('Mesas con cuenta abierta', String(h.open_tables))}
+        ${info('Ventas sin cerrar en caja', String(h.pending_sales))}
+        ${info('Programa', `v${d.version} · Electron ${d.electron} · abierto hace ${d.uptime_min} min`)}
+      </div>
+      <div class="card"><h3>Acciones</h3><div class="diag-btns">
+        <button class="btn" data-d="recheck">🔍 Volver a comprobar</button>
+        <button class="btn" data-d="backup">💾 Hacer copia ahora</button>
+        <button class="btn" data-d="repair">🔧 Reparar base de datos</button>
+        <button class="btn" data-d="report">📄 Guardar informe para soporte</button>
+        <button class="btn" data-d="logs">📁 Abrir carpeta de registros</button>
+        <button class="btn" data-d="devtools">🧰 Herramientas de desarrollador</button>
+        <button class="btn" data-d="restart">⟳ Reiniciar el programa</button>
+      </div><p class="muted" style="margin:10px 0 0">«Reparar» reconstruye los índices y compacta el registro de la base de datos; antes hace una copia automática.</p></div>
+    </div>
+    <div class="card"><h3>Copias de seguridad (recuperar una)</h3>
+      <table class="t"><tbody>${d.backups.map((b) => `<tr><td>${esc(b.name.replace(/^comidacasera-/, '').replace(/\.db$/, ''))}</td><td class="muted">${mb(b.size)}</td>
+        <td class="right"><button class="btn sm" data-restore="${esc(b.name)}">↩ Restaurar</button></td></tr>`).join('') || '<tr><td class="empty">Sin copias</td></tr>'}</tbody></table></div>
+    <div class="card"><h3>Registro de errores y avisos</h3>
+      <label class="chkline"><input type="checkbox" id="onlyerr" checked> Sólo errores y avisos (desmarca para ver todo)</label>
+      <pre class="logbox" id="logbox"></pre></div>
+    <details class="card"><summary>Consultar datos (sólo lectura)</summary>
+      <textarea id="sql" rows="3" spellcheck="false">SELECT ticket_number, created_at, payment_method, total_cents, table_name FROM sales ORDER BY id DESC LIMIT 20</textarea>
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-d="sql">▶ Ejecutar</button><span class="muted" id="sqlinfo">Sólo se admiten SELECT; no se puede modificar nada.</span></div>
+      <div class="sqlout" id="sqlout"></div></details>
+    <div class="actions"><button class="btn gold" data-x="close">Cerrar</button></div>`, { wide: true });
+  m.classList.add('diag'); m.scrollTop = 0;
+
+  const paintLogs = (lines) => {
+    const box = $('#logbox', m);
+    box.innerHTML = lines && lines.length
+      ? lines.map((l) => `<div class="${/\[ERROR\]/.test(l) ? 'e' : /\[WARN\]/.test(l) ? 'w' : ''}">${esc(l)}</div>`).join('')
+      : '<div class="muted">Nada que mostrar. ✔</div>';
+    box.scrollTop = box.scrollHeight;
+  };
+  paintLogs(logs); m.scrollTop = 0;
+  $('#onlyerr', m).onchange = async (e) => paintLogs(await safe(() => tpvApi.diagLogs(e.target.checked)));
+
+  m.addEventListener('click', async (e) => {
+    const x = e.target.closest('[data-x]'); if (x) { closeModal(); return; }
+    const r = e.target.closest('[data-restore]');
+    if (r) {
+      if (await confirmBox('Restaurar copia', `Se sustituirá la base de datos actual por la copia «${r.dataset.restore}». Antes se guarda una copia de lo actual y el programa se reiniciará. Se perderán las ventas hechas después de esa copia. ¿Continuar?`, 'Restaurar y reiniciar')) {
+        await safe(() => tpvApi.diagRestore(r.dataset.restore));
+      } else openDiagnostics();
+      return;
+    }
+    const b = e.target.closest('[data-d]'); if (!b) return;
+    const act = b.dataset.d;
+    if (act === 'recheck') openDiagnostics('Comprobado de nuevo.');
+    else if (act === 'backup') { await safe(() => tpvApi.backupNow()); openDiagnostics('Copia de seguridad creada.'); }
+    else if (act === 'report') { const f = await safe(() => tpvApi.diagReport()); if (f) toast('Informe guardado en Documentos\\Comidacasera\\Diagnostico', 'ok'); }
+    else if (act === 'logs') safe(() => tpvApi.openLogs());
+    else if (act === 'devtools') safe(() => tpvApi.devTools());
+    else if (act === 'restart') { if (await confirmBox('Reiniciar', '¿Reiniciar el programa? Las cuentas de las mesas se conservan.', 'Reiniciar')) tpvApi.restart(); else openDiagnostics(); }
+    else if (act === 'repair') {
+      if (await confirmBox('Reparar base de datos', 'Se hará una copia de seguridad y después se reconstruirán los índices. Tarda unos segundos. ¿Continuar?', 'Reparar')) {
+        const res = await safe(() => tpvApi.diagRepair());
+        openDiagnostics(res ? (res.integrity_ok ? 'Reparación terminada: la base de datos está íntegra.' : 'Reparación terminada, pero la base de datos sigue con errores: restaura una copia de seguridad.') : '');
+      } else openDiagnostics();
+    } else if (act === 'sql') {
+      try {
+        const out = await tpvApi.diagSql($('#sql', m).value);
+        $('#sqlinfo', m).textContent = `${out.total} filas${out.total > out.rows.length ? ` (se muestran ${out.rows.length})` : ''}`;
+        $('#sqlout', m).innerHTML = `<table class="t"><thead><tr>${out.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${out.rows.map((rw) => `<tr>${rw.map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+      } catch (err) { $('#sqlinfo', m).textContent = err.message; $('#sqlout', m).innerHTML = ''; }
+    }
+  });
+}
+
+/** Revisión silenciosa al abrir y cada 30 minutos: si algo falla, aparece un aviso rojo en la barra lateral. */
+async function checkHealth() {
+  try {
+    const d = await tpvApi.diagInfo();
+    const problems = healthProblems(d);
+    const btn = $('#diagalert');
+    btn.hidden = problems.length === 0;
+    return d;
+  } catch (_) { return null; }
+}
+
 // ───────────────────────── Acciones (delegación de eventos) ─────────────────────────
 const A = {
   'fullscreen': () => safe(() => tpvApi.toggleFullscreen()),
   'quit': async () => { if (await confirmBox('Salir', '¿Cerrar el programa? Se hará una copia de seguridad automática.', 'Salir')) tpvApi.quit(); },
-  'clear': () => resetSale(),
+  'clear': async () => {
+    if (!inTable()) { resetSale(); return; }
+    if (!orderLines().length) return;
+    if (await confirmBox('Vaciar la mesa', `Se borrará todo lo apuntado en ${S.tableOrder.table.name}. ¿Seguro?`, 'Vaciar')) {
+      const o = await safe(() => tpvApi.store('clearTable', S.tableId));
+      if (o) { S.tableOrder = o; S.customer = null; paintCart(); }
+    }
+  },
+  'back-floor': () => { S.tableId = null; S.tableOrder = null; S.customer = null; go('tables'); },
+  'print-bill': () => safe(async () => { await tpvApi.printBill(S.tableId); toast('Cuenta enviada a la impresora', 'ok'); }),
+  'diag': () => openDiagnostics(),
   'pick-customer': async () => { const c = await pickCustomer(); if (c) { S.customer = c; paintCart(); } },
   'unset-customer': () => { S.customer = null; paintCart(); },
   'pay-cash': () => payCash(),
@@ -556,10 +779,19 @@ document.body.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (el && A[el.dataset.act]) A[el.dataset.act](el);
 });
-$('#nav').addEventListener('click', (e) => { const b = e.target.closest('[data-nav]'); if (b) go(b.dataset.nav); });
+$('#nav').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-nav]'); if (!b) return;
+  if (b.dataset.nav === 'tables') { S.tableId = null; S.tableOrder = null; S.customer = null; } // «Mesas» siempre abre el plano
+  go(b.dataset.nav);
+});
+document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); openDiagnostics(); } });
 
 function tick() {
   $('#clock').textContent = new Date().toLocaleString('es-ES', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 setInterval(tick, 20000); tick();
 go('tpv');
+checkHealth().then((d) => {
+  if (d && d.startup && (d.startup.recovered || !d.startup.ok)) openDiagnostics(d.startup.recovered ? `Al arrancar se recuperó la copia «${d.startup.recovered}».` : d.startup.message);
+});
+setInterval(checkHealth, 30 * 60 * 1000);

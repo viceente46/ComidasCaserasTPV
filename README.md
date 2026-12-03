@@ -10,6 +10,7 @@ Funciona **sin internet**, sin cuotas y con los datos guardados en el propio ord
 
 | Pantalla | Funciones |
 |---|---|
+| **Mesas** | Plano con **7 veladores y 4 banquitos**: se toca una mesa, se apunta lo que piden por categorías y la cuenta queda guardada hasta cobrarla (sobrevive a un reinicio o a un corte de luz). Botón *Cuenta* para sacar el papel al cliente antes de cobrar; al cobrar la mesa queda libre |
 | **Vender** | Productos por categorías (Comidas, Aliños, Bebidas, Postres…), ticket con +/−, cobro en efectivo (con cambio) o tarjeta, opción *Factura a cliente* |
 | **Ventas** | Tickets del día (reimprimir, facturar a posteriori, anular con motivo) y listado de facturas del año |
 | **Caja** | Cierre de caja con fondo inicial, efectivo contado y descuadre; desglose de IVA y más vendidos; histórico de cierres con reimpresión |
@@ -22,6 +23,18 @@ Funciona **sin internet**, sin cuotas y con los datos guardados en el propio ord
 Detalles pensados para el día a día: precios siempre leídos de la base de datos, cobro protegido contra doble toque,
 numeración de facturas correlativa (`F-2026-0001`), datos del cliente congelados en cada factura y **encadenado de huellas SHA-256**
 entre facturas para detectar manipulaciones.
+
+**Ticket sí o no:** en cada cobro (mostrador o mesa) se elige *Con ticket* / *Sin ticket*; con ticket se envía solo a la impresora térmica. Si la impresora falla, la venta ya está guardada y sale un aviso para reintentar. El valor por defecto se cambia en Ajustes.
+
+## Fiabilidad y diagnóstico
+
+Pensado para muchas ventas al día (`npm test` incluye una prueba de carga de 8.000 ventas que comprueba que no hay huecos de numeración, que los totales cuadran y que la suma de los cierres es exacta):
+
+- Cada venta es una **transacción atómica** (todo o nada) y la base de datos guarda en disco antes de confirmar (`synchronous=FULL`, modo WAL).
+- **Copias de seguridad** al abrir, cada hora, al cerrar caja y al cerrar el programa, más una **segunda copia opcional** en un pendrive o carpeta de OneDrive (Ajustes).
+- Al arrancar se comprueba la base de datos; si está dañada, se aparta y se **recupera sola la última copia sana**.
+- Todo lo importante (ventas, cierres, errores de impresión, fallos de pantalla) queda en `Documentos\Comidacasera\Registros\` (30 días).
+- **Ventana de Diagnóstico** (Ajustes → *Abrir diagnóstico*, o `Ctrl+Mayús+D`; aparece un botón rojo en la barra lateral si algo falla): comprobaciones de integridad, errores recientes, reparar, restaurar una copia, guardar un informe para soporte, consola de consulta de sólo lectura y herramientas de desarrollador.
 
 ## Instalación en el ordenador del local
 
@@ -58,6 +71,7 @@ main.js            proceso principal de Electron: ventana, impresión, PDF, copi
 preload.js         puente seguro entre la interfaz y el proceso principal
 src/db.js          esquema SQLite y datos de ejemplo
 src/store.js       lógica de negocio (todo en céntimos para evitar errores de redondeo)
+src/logger.js      registro de errores y eventos en fichero
 src/receipts.js    plantillas de ticket, factura A4 e informe de cierre
 renderer/          interfaz (HTML + CSS + JS sin frameworks)
 test/              pruebas automáticas
